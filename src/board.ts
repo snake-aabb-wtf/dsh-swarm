@@ -3,6 +3,7 @@ import { pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type { SessionProjectionSummaryExcluded } from '@deepseek-ai/dsh-session-projection/types'
 import type { Member, Post, Snapshot } from './protocol.ts'
+import { count, finishClocks, measure, tick, usage } from './usage.ts'
 
 const member = z.object({
   name: z.string(), role: z.enum(['coordinator','worker','verifier','monitor']),
@@ -15,12 +16,15 @@ const post = z.object({
   verdict: z.enum(['pass','changes']).optional(),
 })
 const snapshot = z.object({
+  usage: z.record(z.string(), usage).optional(), ended: z.number().optional(),
   requireDelivery: z.boolean().optional(),
   id: z.string(), title: z.string(), task: z.string(), started: z.number(),
   phase: z.enum(['live','done','stopped']), members: member.array(), posts: post.array(),
 })
 const stateSchema = z.object({ root: z.string(), board: snapshot.nullable() })
 const delta = z.object({
+  sample: z.object({ session: z.string(), tick }).optional(),
+  resetTimers: z.array(z.string()).optional(),
   root: z.string(), id: z.string(), begin: snapshot.optional(), title: z.string().optional(),
   members: member.array().optional(), posts: post.array().optional(),
   phase: z.enum(['done','stopped']).optional(),
@@ -34,11 +38,18 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap { swarm: SessionProjectionSummaryExcluded<Snapshot> | null }
 }
 
-export function fold(state: State, data: Change): State {
+export function fold(state: State, data: Change, time?: number): State {
   if (data.root !== state.root) return state
   if (data.begin) return data.begin.id === data.id && state.board?.phase !== 'live' ? { root: state.root, board: data.begin } : state
   const old = state.board
-  if (!old || old.id !== data.id || old.phase !== 'live') return state
+  if (!old || old.id !== data.id) return state
+  if (data.sample) {
+    const m = old.members.find(m => m.session === data.sample!.session && m.role !== 'coordinator')
+    if (!m) return state
+    const board = count(old, m, data.sample.tick)
+    return board === old ? state : { ...state, board }
+  }
+  if (old.phase !== 'live') return state
   const members = old.members.slice()
   for (const next of data.members ?? []) {
     const i = members.findIndex(m => m.name === next.name)
@@ -46,19 +57,32 @@ export function fold(state: State, data: Change): State {
     else if (members[i].status !== 'killed') members[i] = next
   }
   const posts = data.posts ? [...old.posts, ...data.posts] : old.posts
-  return { root: state.root, board: {
+  const next = {
     ...old, members, posts, phase: data.phase ?? old.phase, title: data.title ?? old.title,
-  } }
+  }
+  return { root: state.root, board: finishClocks(next, data.resetTimers, time ?? posts.at(-1)?.at ?? old.started) }
 }
 
 export const projection = {
-  key: 'swarm', stateVersion: 1, stateSchema,
+  key: 'swarm', stateVersion: 2, stateSchema,
   init: header => ({ root: header.id, board: null }),
   apply(state, event) {
+    // The coordinator already owns this log. Read its native records in
+    // place, including the last answer after the finish tool returns.
+    const board = state.board
+    if (board?.usage) {
+      const t = measure(event)
+      if (t) {
+        const lead = board.members.find(m => m.role === 'coordinator' && m.session === state.root)
+        if (!lead) return state
+        const next = count(board, lead, t)
+        return next === board ? state : { ...state, board: next }
+      }
+    }
     const record = pluginRecordOf(event)
     if (record?.type !== 'plugin:dsh-swarm/v1') return state
     const parsed = delta.safeParse(record.data)
-    return parsed.success ? fold(state, parsed.data) : state
+    return parsed.success ? fold(state, parsed.data, event.time) : state
   },
   wire: { summary: false, viewSchema: snapshot.nullable(), view: state => state.board },
 } satisfies ProjectionDefinition<'swarm', State>
@@ -73,9 +97,9 @@ export function begin(root: string, text: string, model?: string): Snapshot {
   const task = clean(text, 12000)
   return {
     id: crypto.randomUUID(), started: Date.now(), title: task.split('\n')[0].slice(0, 50),
-    task, phase: 'live', requireDelivery: true, posts: [], members: [
+    task, phase: 'live', usage: {}, requireDelivery: true, posts: [], members: [
       { name: 'coordinator', role: 'coordinator', brief: task, status: 'working', session: root, ...(model ? { model } : {}) },
-      { name: 'monitor', role: 'monitor', brief: '全员静默且未结案时提醒协调员一次', status: 'waiting' },
+      { name: 'monitor', role: 'monitor', brief: '团队停滞时查看交付、返工和复核进展，点名下一位需要行动的成员', status: 'waiting' },
     ],
   }
 }
@@ -158,18 +182,22 @@ export function canReview(board: Snapshot) {
   }
 }
 
-export function canFinish(board: Snapshot) {
-  canReview(board)
+export function pendingVerifiers(board: Snapshot) {
   const active = board.members.filter(m => m.status !== 'killed')
   const lastWork = board.posts.findLast(p => active.some(m => m.role === 'worker' && m.name === p.from)
     || p.from === 'user' || p.kind === 'brief' || (p.kind === 'system' && p.from === 'coordinator'))
-  for (const verifier of active.filter(m => m.role === 'verifier')) {
+  return active.filter(verifier => {
+    if (verifier.role !== 'verifier') return false
     const review = board.posts.findLast(p => p.from === verifier.name && p.verdict)
-    if (review?.verdict !== 'pass' || !review.to.includes('coordinator') || review.id <= (lastWork?.id ?? 0)) {
-      throw new Error(`请 @${verifier.name} 核对最新结果并用 verdict=pass 向 coordinator 报告`)
-    }
-  }
-  if (!active.some(m => m.role === 'verifier')) throw new Error('需要补充独立核验者')
+    return review?.verdict !== 'pass' || !review.to.includes('coordinator') || review.id <= (lastWork?.id ?? 0)
+  }).map(m => m.name)
+}
+
+export function canFinish(board: Snapshot) {
+  canReview(board)
+  const [name] = pendingVerifiers(board)
+  if (name) throw new Error(`请 @${name} 核对最新结果并用 verdict=pass 向 coordinator 报告`)
+  if (!board.members.some(m => m.role === 'verifier' && m.status !== 'killed')) throw new Error('需要补充独立核验者')
 }
 
 export function readPage(board: Snapshot, after = 0) {

@@ -9,6 +9,8 @@ import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { address, begin, canFinish, canReview, clean, plan, projection, readPage, recipients } from './board.ts'
 import type { Assignment, Change } from './board.ts'
 import { createNative } from './native.ts'
+import { monitorAction } from './monitor.ts'
+import { measure, type Tick } from './usage.ts'
 import type { Member, Post, Snapshot } from './protocol.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -22,7 +24,7 @@ export interface Config { maxChildren: number, maxPosts: number, quietSeconds: n
 export const Config: schema<Config> = schema.object({
   maxChildren: schema.number().step(1).min(2).max(12).default(5).description('包括核验者的子会话上限'),
   maxPosts: schema.number().step(1).min(10).max(200).default(80).description('每轮公开协作帖上限'),
-  quietSeconds: schema.number().step(1).min(0).max(600).default(45).description('全员静默后提醒一次，0 关闭'),
+  quietSeconds: schema.number().step(1).min(0).max(600).default(45).description('全员静默多少秒后检查卡点，0 关闭'),
 })
 const childTools = ['swarm_board', 'swarm_post']
 const leadTools = [...childTools, 'swarm_assign', 'swarm_manage']
@@ -57,7 +59,7 @@ export async function apply(ctx: Context, config: Config) {
   const endedAbnormally = new WeakSet<Agent>()
   const stoppedRuns = new WeakMap<Agent,Set<string>>()
   const launching = new Set<string>()
-  type Admission = { board: string, name: string, controller: AbortController, done: PromiseWithResolvers<void> }
+  type Admission = { board: string, name: string, controller: AbortController, done: PromiseWithResolvers<void>, early: Tick[] }
   const admissions = new Map<string,Admission>()
   async function cancelAdmission(board: string, name: string) {
     const slot = [...admissions.values()].find(x => x.board === board && x.name === name)
@@ -91,14 +93,34 @@ export async function apply(ctx: Context, config: Config) {
   function monitor(root: Agent) {
     const b = read(root)
     clearTimer(root.id)
-    if (endedAbnormally.has(root) || !config.quietSeconds || closed || !b || b.phase !== 'live' || b.members.length <= 2
-      || b.members.some(m => m.status === 'working' || m.error) || b.posts.some(p => p.from === 'monitor')) return
+    if (endedAbnormally.has(root) || !config.quietSeconds || closed || !b ||
+        b.posts.length >= config.maxPosts - 1 || !monitorAction(b)) return
     const timer = setTimeout(() => {
       timers.delete(root.id)
-      if (closed || get(root.id) !== root || root.status !== 'idle' || read(root) !== b) return
-      const message = '全员已静默，任务仍未结案。请查看公开进度，指出阻塞或完成复核。'
-      update(root, b.id, { posts: [entry(b,'monitor',['coordinator'],message,'system')] })
-      root.steer(createUserMessage({ content: [{type:'text',text:'[Swarm @monitor] '+message}], source: { kind:'swarm-notice', form:'notice', summary:message } }))
+      if (closed || get(root.id) !== root || root.status !== 'idle' || endedAbnormally.has(root)) return
+      const now = read(root)
+      if (now?.id !== b.id || now.posts.length !== b.posts.length || launching.has(b.id)) return
+      const action = monitorAction(now)
+      if (!action || now.members.some(m => m.session && get(m.session)?.status === 'running')) return
+      const target = now.members.find(m => m.name === action.target)
+      if (!target?.session) return
+      const post = entry(now, 'monitor', [target.name], action.text, 'system')
+      const message = '[Swarm @monitor #' + post.id + '] ' + post.text
+      const warn = () => {
+        if (closed || get(root.id) !== root) return
+        const current = read(root)
+        if (current?.id === b.id && current.phase === 'live' && current.posts.length < config.maxPosts) {
+          update(root, b.id, { posts:[entry(current,'system',[],'监控提醒未能送达，请检查 @'+target.name+' 的会话。','system')] })
+        }
+      }
+      try {
+        update(root, b.id, { posts:[post] })
+        if (target.session === root.id) {
+          root.followup(createUserMessage({ content:[{type:'text',text:message}], source:{kind:'swarm-notice',form:'notice',summary:message} }))
+        } else {
+          void native.send(root, target.session, message, new AbortController().signal).catch(warn)
+        }
+      } catch { warn() }
     }, config.quietSeconds * 1000)
     timer.unref()
     timers.set(root.id, timer)
@@ -183,7 +205,7 @@ export async function apply(ctx: Context, config: Config) {
       }
       const results = await Promise.all(members.map(async m => {
         const reservedId = crypto.randomUUID()
-        const slot: Admission = { board:board.id, name:m.name, controller:new AbortController(), done:Promise.withResolvers<void>() }
+        const slot: Admission = { board:board.id, name:m.name, controller:new AbortController(), done:Promise.withResolvers<void>(), early:[] }
         admissions.set(reservedId,slot)
         try {
           signal.throwIfAborted()
@@ -202,6 +224,7 @@ export async function apply(ctx: Context, config: Config) {
           const child = get(id)
           const model = child?.model.current()?.model ?? root.model.current()?.model
           update(root, board.id, { members: [{ ...m, session: id, ...(model ? { model } : {}), status: child ? 'working' : 'waiting' }] })
+          if (id === reservedId) for (const tick of slot.early) saveTick(root,board.id,id,tick)
           if (child) sync(child)
           return '@'+m.name+' started'
         } catch (e) {
@@ -409,7 +432,7 @@ export async function apply(ctx: Context, config: Config) {
       const note = children.length
         ? '重新加载后未检测到以下成员仍在运行：'+children.map(m=>'@'+m.name).join('、')+'。已保留看板。请先核对文件，再点名待命者继续或补派新成员。'
         : ''
-      update(agent,b.id,{members,...(note ? {posts:[entry(b,'system',[],note,'system')]} : {})})
+      update(agent,b.id,{members,resetTimers:members.map(m=>m.name),...(note ? {posts:[entry(b,'system',[],note,'system')]} : {})})
     }
   }
   ctx.on('agent/created', ({agent}) => { attach(agent) })
@@ -428,7 +451,36 @@ export async function apply(ctx: Context, config: Config) {
     }
     return next()
   })
+  function saveTick(root: Agent, id: string, session: string, tick: Tick) {
+    if (closed || get(root.id) !== root) return
+    const b = read(root)
+    if (b?.id !== id || !b.usage || b.phase !== 'live') return
+    const member = b.members.find(m => m.session === session)
+    if (!member) {
+      const slot = admissions.get(session)
+      if (slot?.board === id && !slot.controller.signal.aborted) slot.early.push(tick)
+      return
+    }
+    if (member.status === 'killed' && b.usage[member.name]?.since === undefined) return
+    appendPluginRecord(root.session,'plugin:dsh-swarm/v1',{root:root.id,id,sample:{session,tick}})
+  }
   ctx.on('session/event', (session,event) => {
+    const {origin, parentSession, id} = session.header
+    if (origin === 'subagent' && parentSession) {
+      if (closed || !['turn/start','turn/end','assistant/message','assistant/attempt','llm/retry-started'].includes(event.type)) return
+      const root = get(parentSession)
+      if (!root) return
+      const b = read(root)
+      if (!b?.usage || b.phase !== 'live' ||
+        (!b.members.some(m => m.session === id) && admissions.get(id)?.board !== b.id)) return
+      const tick = measure(event)
+      // Let rc.5 finish publishing the native event before appending a record.
+      if (tick) queueMicrotask(() => {
+        try { saveTick(root,b.id,id,tick) }
+        catch { ctx.logger.warn('Swarm 成员用量未能保存') }
+      })
+      return
+    }
     if (event.type !== 'turn/end' && event.type !== 'turn/start') return
     const agent = ctx.agents.get(session.header.id)
     if (!agent || agent.session !== session || session.header.origin === 'subagent') return

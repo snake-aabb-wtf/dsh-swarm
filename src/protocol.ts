@@ -1,5 +1,18 @@
 export type Role = 'coordinator' | 'worker' | 'verifier' | 'monitor'
 export type Status = 'working' | 'waiting' | 'killed'
+export interface Usage {
+  input: number
+  output: number
+  cached?: number
+  requests: number
+  missing?: number
+  ms: number
+  since?: number
+  lastSeq?: number
+  lastAt?: number
+  omittedCache?: number
+  lastBill?: { key: string, input: number, output: number, cached?: number }
+}
 export interface Member {
   name: string
   role: Role
@@ -20,6 +33,8 @@ export interface Post {
   verdict?: 'pass' | 'changes'
 }
 export interface Snapshot {
+  usage?: Record<string, Usage>
+  ended?: number
   requireDelivery?: boolean
   id: string
   title: string

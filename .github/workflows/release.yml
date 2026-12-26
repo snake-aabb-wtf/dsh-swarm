@@ -92,8 +92,14 @@ jobs:
           if [[ "$VERSION" == *-* ]]; then
             flags+=(--prerelease)
           fi
+          changes=""
+          if [[ -f ".github/releases/$VERSION.md" ]]; then
+            changes=$(cat ".github/releases/$VERSION.md")
+          fi
           cat > "$RUNNER_TEMP/notes.md" <<EOF
           **[下载 $archive](https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$archive)**
+
+          $changes
 
           适用于 DeepSeek Harness 桌面版，已在 Windows 0.3.0-rc.5 上试用。
 

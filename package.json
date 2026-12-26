@@ -1,6 +1,6 @@
 {
   "name": "dsh-swarm",
-  "version": "0.1.0-experimental.3",
+  "version": "0.1.0-rc.1",
   "type": "module",
   "description": "让 DeepSeek Harness 里的多个 AI 分工写代码、互相检查，用一个看板跟进进度。",
   "license": "MIT",

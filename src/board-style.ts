@@ -38,10 +38,10 @@ export const boardStyle = `
   & .live {display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--mute); font-weight:400; white-space:nowrap}
   & .dot {display:inline-block; flex:none; height:7px; width:7px; border-radius:50%; border:1.4px solid currentColor}
   & .on {color:var(--live); background:currentColor; box-shadow:0 0 0 3px color-mix(in srgb,var(--live) 10%,transparent)}
-  & .tabs {display:flex; flex:none; padding-inline:var(--gap); border-bottom:1px solid var(--line); gap:20px}
-  & .tabs button {position:relative; color:var(--mute); font-size:13.5px; font-weight:500; padding-block:8px; border-radius:0}
+  & .tabs {display:flex; flex:none; padding-inline:var(--gap); border-bottom:1px solid var(--line); gap:20px; overflow-x:auto; scrollbar-width:thin}
+  & .tabs button {position:relative; color:var(--mute); font-size:13.5px; font-weight:500; padding-block:8px; border-radius:0; flex:none; white-space:nowrap}
   & .tabs button[aria-selected=true], & .tabs button:hover:not(:disabled) {color:var(--ink); background:none}
-  & .tabs button[aria-selected=true]::after {content:''; position:absolute; inset:auto 0 -1px; height:1.5px; background:currentColor; border-radius:2px}
+  & .tabs button[aria-selected=true]::after {content:''; position:absolute; inset:auto 0 0; height:1.5px; background:currentColor; border-radius:2px}
   & .tabs button span {font-weight:400; font-variant-numeric:tabular-nums}
   & .tools {flex:none; padding:12px var(--gap) 9px}
   & .search {height:32px; gap:9px; border-radius:8px; padding-inline:11px; background:var(--flat); color:var(--mute)}
@@ -108,6 +108,27 @@ export const boardStyle = `
   & .legend {display:flex; flex-wrap:wrap; gap:5px 16px; font-size:11px; align-items:center; color:var(--mute); padding:6px var(--gap) 10px}
   & .legend .ring {display:inline-block; border:1px dashed currentColor; width:16px; height:10px; border-radius:9px}
   & .graph-post {margin:8px var(--gap); border-top:1px solid var(--line)}
+  & .stats {padding:var(--gap); font-variant-numeric:tabular-nums; user-select:text; overflow-wrap:anywhere}
+  & .stats strong {font-weight:600}
+  & .stat-team {padding:12px; background:var(--flat); border-radius:12px}
+  & .stat-team strong {font-size:14px}
+  & .stat-entry {border-top:1px solid var(--line); padding:13px 1px}
+  & .stat-entry .row {gap:9px}
+  & .stat-clock {font-size:12px; flex:none; color:var(--dim); white-space:nowrap}
+  & .stat-clock time {font:12px var(--ds-font-family-code,monospace)}
+  & .stat-grid {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:9px 0 6px}
+  & .stat-grid div:nth-child(2) {text-align:center}
+  & .stat-grid div:last-child {text-align:right}
+  & .stat-grid dt {font-size:11px; color:var(--dim)}
+  & .stat-grid dd {font-size:14px; margin:0; font-weight:500; line-height:1.35}
+  & .stat-team dd {font-size:17px; font-weight:600}
+  & .stat-team .stat-grid div:last-child dd {color:var(--accent)}
+  & .stat-cache {display:flex; justify-content:space-between; flex-wrap:wrap; gap:2px 8px; font-size:12px; color:var(--dim)}
+  & .stat-cache b {font-weight:500; color:var(--ink)}
+  & .stat-track {background:var(--line); margin-top:8px; height:4px; border-radius:6px}
+  & .stat-track i {display:block; height:100%; background:var(--accent); border-radius:inherit}
+  & .stat-help {margin:9px 0 12px; line-height:1.65}
+  & .stat-note {color:var(--dim); margin:6px 0 0; font-size:12px}
   & .error {color:var(--warning); font-size:12px; overflow-wrap:anywhere}
   & .bottom {flex:none; border-top:1px solid var(--line); padding:10px var(--gap)}
   & .confirm {color:var(--dim); overflow-wrap:anywhere}
@@ -142,9 +163,22 @@ body[data-ds-dark-theme] .swh-panel {
   .swh-panel .playback .options {gap:2px 9px}
   .swh-panel .playback .square {width:24px}
 }
-@container (max-width:280px) {
+@container (max-width:315px) {
   .swh-panel .tabs {gap:10px}
   .swh-panel .tabs button {font-size:12px; gap:3px}
+  .swh-panel .stat-team {padding:10px}
+  .swh-panel .stat-team dd {font-size:14px}
+  .swh-panel .stat-entry .bee {display:none}
+  .swh-panel .stat-grid dd {font-size:13px}
+}
+@container (max-width:280px) {
+  .swh-panel .tabs button span {display:none}
+  .swh-panel .stat-grid {grid-template-columns:minmax(0,1fr); gap:3px}
+  .swh-panel .stat-grid div {display:flex; align-items:baseline; gap:4px; justify-content:space-between}
+  .swh-panel .stat-cache {display:block}
+  .swh-panel .stat-cache span {display:flex; justify-content:space-between}
+  .swh-panel .stat-entry .row {flex-wrap:wrap}
+  .swh-panel .stat-entry .fill {flex-basis:95px}
   .swh-panel .post .bee, .swh-panel .stamp time {display:none}
 }
 `

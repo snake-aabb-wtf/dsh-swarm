@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { boardStyle } from './board-style.ts'
+import { Stats } from './stats.tsx'
 import type { Member, Post, Snapshot } from './protocol.ts'
 
 interface Props {
@@ -459,7 +460,7 @@ function Graph({ data, open }: Pick<Props, 'data' | 'open'>) {
   </div>
 }
 
-const tabs = ['Board', 'Members', 'Graph'] as const
+const tabs = ['Board', 'Members', 'Graph', '用量'] as const
 
 function Panel({ data, act, open }: Props) {
   const [tab, setTab] = useState<typeof tabs[number]>('Board')
@@ -495,7 +496,7 @@ function Panel({ data, act, open }: Props) {
     <div className="tabs" role="tablist" aria-label="Swarm">
       {tabs.map((name, i) => {
         const count = [data.posts.length, data.members.length][i]
-        const title = ['看板', '成员', '协作图'][i]
+        const title = ['看板', '成员', '协作图', 'Token、缓存与耗时'][i]
         return <button key={name} role="tab" title={title} aria-selected={name === tab}
           onClick={() => { setTab(name); setConfirm(null); setError('') }}>
           {name}{count !== undefined && <span className="fine">{count}</span>}
@@ -505,6 +506,7 @@ function Panel({ data, act, open }: Props) {
     <Feed data={data} visible={tab === 'Board'}/>
     {tab === 'Members' && <Members data={data} open={open} remove={m => setConfirm(m)}/>}
     {tab === 'Graph' && <Graph data={data} open={open}/>}
+    {tab === '用量' && <Stats data={data} avatar={member => <Bee member={member}/>}/>}
     {(error || (live && (confirm || tab === 'Board'))) && <div className="bottom">
       {live && (confirm ? <div className="confirm" role="alert">
         <span>{confirm === 'stop' ? '停止整个 Swarm？成员将停止工作，历史帖子会保留。'
