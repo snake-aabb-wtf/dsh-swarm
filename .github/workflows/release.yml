@@ -1,0 +1,107 @@
+name: 发布安装包
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 检查版本号
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(jq -er '.version' package.json)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "::error::请检查 package.json 里的版本号"
+            exit 1
+          fi
+          tag="v$version"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "::error::标签应与 package.json 一致，预期为 $tag"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == branch && "$BEFORE" =~ [1-9a-f] ]]; then
+            previous=$(git show "$BEFORE:package.json" | jq -er '.version')
+            if [[ "$previous" == "$version" ]]; then
+              echo "版本号没变，跳过发布。"
+              exit 0
+            fi
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag 已有发布记录，跳过。"
+            exit 0
+          fi
+          if git show-ref --verify --quiet "refs/tags/$tag" && [[ "$(git rev-list -n 1 "refs/tags/$tag")" != "$GITHUB_SHA" ]]; then
+            echo "::error::该版本的标签已指向另一次提交，请检查版本号。"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.version.outputs.version != ''
+        with:
+          node-version: '26.x'
+          package-manager-cache: false
+
+      - name: 检查代码并运行测试
+        if: steps.version.outputs.version != ''
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check
+          npm test
+          node --test examples/p0a/*.test.mjs examples/p0c/*.test.mjs
+
+      - name: 打包并核对安装文件
+        if: steps.version.outputs.version != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          npm pack --ignore-scripts
+          archive="dsh-swarm-$VERSION.tgz"
+          tar -tzf "$archive" | sort > "$RUNNER_TEMP/contents"
+          printf '%s\n' package/{LICENSE,README.md,cordis.patch.yml,lib/client.js,lib/index.js,package.json} | sort | diff -u - "$RUNNER_TEMP/contents"
+
+      - name: 发布到 GitHub
+        if: steps.version.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          archive="dsh-swarm-$VERSION.tgz"
+          flags=()
+          if [[ "$VERSION" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          **[下载 $archive](https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$archive)**
+
+          适用于 DeepSeek Harness 桌面版，已在 Windows 0.3.0-rc.5 上试用。
+
+          1. 保存上面的安装包，不用解压。下方的 Source code 是源码。
+          2. 打开「插件 → 添加插件」，粘贴安装包的完整路径，安装并启用。
+          3. 在标准模式下输入 \`/swarm\`，按 Tab 后写下任务。
+
+          [使用示例和看板截图](https://github.com/$GITHUB_REPOSITORY/blob/v$VERSION/README.md)
+          EOF
+          gh release create "v$VERSION" "$archive" --target "$GITHUB_SHA" \
+            --title "dsh-swarm $VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"

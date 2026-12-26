@@ -1,0 +1,16 @@
+.refs/
+node_modules/
+lib/
+dist/
+release/
+docs/*
+!docs/desktop/
+docs/desktop/*
+!docs/desktop/board.png
+!docs/desktop/graph.png
+.env
+.env.*
+.npmrc
+*.tgz
+*.zip
+*.log

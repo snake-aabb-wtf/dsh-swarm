@@ -1,0 +1,78 @@
+{
+  "name": "dsh-swarm",
+  "version": "0.1.0-experimental.3",
+  "type": "module",
+  "description": "让 DeepSeek Harness 里的多个 AI 分工写代码、互相检查，用一个看板跟进进度。",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/snake-aabb-wtf/dsh-swarm.git"
+  },
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "^0.3.0-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run check && npm run build"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-llm": "^0.3.0-rc.5",
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.5",
+    "@deepseek-ai/dsh-session-store": "^0.3.0-rc.5",
+    "@deepseek-ai/schemastery": "~3.20.1"
+  },
+  "dependencies": {
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-commands": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-session-projection": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-subagent": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.5",
+    "@deepseek-ai/schemastery": "3.20.1",
+    "@types/node": "^24.10.0",
+    "@types/react": "^19.2.0",
+    "esbuild": "^0.27.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "typescript": "6.0.3"
+  }
+}
